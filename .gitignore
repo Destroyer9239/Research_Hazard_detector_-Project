@@ -1,0 +1,45 @@
+# --- Secrets: never commit ------------------------------------------------
+credentials/
+*.json.secret
+token.json
+client_secret*.json
+
+# --- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# --- Model weights (re-downloaded on demand by ultralytics) ---------------
+*.pt
+*.onnx
+*.engine
+
+# --- Generated media ------------------------------------------------------
+*.mp4
+*.avi
+runs/
+
+# --- Dataset snapshots (R key): PNGs are multi-MB; curate before committing
+data/captures/
+
+# --- Phase 4 generated data: raw point-cloud sessions can reach 100 GB+ ---
+data/room_maps/
+data/active_learning/
+data/memory.json
+
+# --- Stale pre-restructure copy of the project (own .git + venv inside) ---
+hazard_detector/
+
+# --- OS / editor ----------------------------------------------------------
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Note: benchmarks/*.csv and *.json ARE tracked on purpose — they are the
+# experimental record. docs/.sync_state.json is also tracked so the Google Doc
+# sync knows what has already been pushed when the repo moves between machines.

@@ -1,0 +1,181 @@
+{
+  "metadata": {
+    "model": "yolov8n.onnx",
+    "engine": "YOLOv8 ONNX",
+    "infer_size": 640,
+    "inference_dims": "320x192",
+    "capture_resolution": "640x480",
+    "canvas_resolution": "2560x1440",
+    "ui_scale": 2.0,
+    "capture_mode": "threaded",
+    "conf": "per-class (0.25/0.30/0.35)",
+    "iou": 0.45,
+    "device": "cpu",
+    "precision": "FP32",
+    "smoothing_alpha": 0.45,
+    "sensitivity": "MID",
+    "zone_edges": [
+      0.3333333333333333,
+      0.6666666666666666
+    ],
+    "fov_deg": 60.0,
+    "near_m": 1.2,
+    "mid_m": 2.5,
+    "vocabulary": null,
+    "source_fps": 58.46,
+    "serial_status": "serial: scanning...",
+    "audio_status": "audio: muted",
+    "voice_status": "voice: muted",
+    "profile": "ultra",
+    "platform": "Windows-10-10.0.26200-SP0",
+    "python": "3.11.9",
+    "torch": "2.12.0+cpu",
+    "cuda_available": false,
+    "opencv": "4.13.0",
+    "recorded_at": "2026-07-27T17:40:48",
+    "warmup_frames_discarded": 15,
+    "frames_recorded": 80,
+    "wall_clock_s": 1.78,
+    "duplicate_source_frames": 0
+  },
+  "stages_ms": {
+    "capture_wait_ms": {
+      "mean": 0.006,
+      "std": 0.002,
+      "min": 0.003,
+      "p50": 0.006,
+      "p90": 0.008,
+      "p95": 0.01,
+      "p99": 0.011,
+      "max": 0.012,
+      "n": 80
+    },
+    "frame_age_ms": {
+      "mean": 8.292,
+      "std": 4.62,
+      "min": 0.976,
+      "p50": 7.639,
+      "p90": 14.728,
+      "p95": 16.196,
+      "p99": 16.765,
+      "max": 17.257,
+      "n": 80
+    },
+    "resize_ms": {
+      "mean": 0.204,
+      "std": 0.029,
+      "min": 0.177,
+      "p50": 0.197,
+      "p90": 0.232,
+      "p95": 0.248,
+      "p99": 0.329,
+      "max": 0.345,
+      "n": 80
+    },
+    "preprocess_ms": {
+      "mean": 0.412,
+      "std": 0.524,
+      "min": 0.24,
+      "p50": 0.285,
+      "p90": 0.426,
+      "p95": 0.821,
+      "p99": 2.365,
+      "max": 4.445,
+      "n": 80
+    },
+    "inference_ms": {
+      "mean": 5.89,
+      "std": 0.902,
+      "min": 5.287,
+      "p50": 5.707,
+      "p90": 6.685,
+      "p95": 6.975,
+      "p99": 10.543,
+      "max": 11.011,
+      "n": 80
+    },
+    "postprocess_ms": {
+      "mean": 0.491,
+      "std": 0.165,
+      "min": 0.422,
+      "p50": 0.448,
+      "p90": 0.535,
+      "p95": 0.59,
+      "p99": 1.221,
+      "max": 1.768,
+      "n": 80
+    },
+    "track_ms": {
+      "mean": 0.007,
+      "std": 0.001,
+      "min": 0.006,
+      "p50": 0.007,
+      "p90": 0.008,
+      "p95": 0.008,
+      "p99": 0.01,
+      "max": 0.011,
+      "n": 80
+    },
+    "logic_ms": {
+      "mean": 0.052,
+      "std": 0.008,
+      "min": 0.045,
+      "p50": 0.05,
+      "p90": 0.054,
+      "p95": 0.058,
+      "p99": 0.079,
+      "max": 0.114,
+      "n": 80
+    },
+    "canvas_ms": {
+      "mean": 3.014,
+      "std": 0.367,
+      "min": 2.823,
+      "p50": 2.903,
+      "p90": 3.236,
+      "p95": 3.402,
+      "p99": 4.235,
+      "max": 5.844,
+      "n": 80
+    },
+    "draw_ms": {
+      "mean": 8.078,
+      "std": 0.767,
+      "min": 7.436,
+      "p50": 7.907,
+      "p90": 8.609,
+      "p95": 9.876,
+      "p99": 11.603,
+      "max": 11.704,
+      "n": 80
+    },
+    "total_ms": {
+      "mean": 18.49,
+      "std": 1.921,
+      "min": 17.161,
+      "p50": 18.018,
+      "p90": 19.605,
+      "p95": 19.996,
+      "p99": 27.323,
+      "max": 31.257,
+      "n": 80
+    },
+    "sensor_to_packet_ms": {
+      "mean": 26.782,
+      "std": 5.114,
+      "min": 18.922,
+      "p50": 26.381,
+      "p90": 33.498,
+      "p95": 35.05,
+      "p99": 37.375,
+      "max": 40.693,
+      "n": 80
+    }
+  },
+  "fps": {
+    "mean": 54.49,
+    "p5_worst": 50.02,
+    "min": 31.99,
+    "max": 58.27
+  }
+}

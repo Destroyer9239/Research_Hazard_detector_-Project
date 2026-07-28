@@ -1,0 +1,53 @@
+# Edge AI Spatial Hazard Detector — dependency stack
+# Versions below are those verified on the Phase 1 benchmark machine
+# (Windows 11, Python 3.11.9, CPU-only torch).
+
+# --- Phase 1: vision pipeline -------------------------------------------
+ultralytics>=8.4.0          # YOLOv8-Nano inference (verified 8.4.66)
+opencv-python>=4.9.0        # capture, HUD rendering, video I/O (verified 4.13.0)
+numpy>=1.26.0
+# torch/torchvision are pulled in by ultralytics. For CUDA builds install
+# explicitly first from https://pytorch.org — the default wheel is CPU-only,
+# which is what the Phase 1 FP32 baseline was measured on (torch 2.12.0+cpu).
+
+# --- HUD / DevTools telemetry -------------------------------------------
+psutil>=5.9.0               # CPU and RAM metrics in the DevTools panel
+
+# --- Open-vocabulary detection (YOLO-World) ------------------------------
+# YOLO-World needs CLIP to encode text prompts. Ultralytics installs it on
+# first use of set_classes(); to pre-install:
+#   pip install ftfy git+https://github.com/ultralytics/CLIP.git
+# The CLIP weights (~338 MB) download once and prompt encoding takes ~12 s at
+# startup. Neither cost is paid per frame.
+
+# --- Model acceleration (CPU) -------------------------------------------
+onnxruntime>=1.17.0         # ONNX backend: 1.74x faster than PyTorch here
+onnx>=1.15.0                # required only to *export* .pt -> .onnx
+# openvino>=2024.0          # optional alternative CPU backend (not benchmarked)
+
+# --- Phase 2: microcontroller bridge ------------------------------------
+pyserial>=3.5               # USB serial transport + auto-probe port scanner
+
+# --- 3D audio -------------------------------------------------------------
+# No package needed: stereo PCM WAV buffers are synthesized with numpy and
+# played via the stdlib winsound module (Windows). Other platforms and
+# headless runs degrade to a silent buffer sink automatically.
+
+# --- Phase 4: TTS voice guidance ------------------------------------------
+pyttsx3>=2.90               # OS-native speech (SAPI5 on Windows); a machine
+                            # without a speech driver degrades to a silent
+                            # backend automatically (verified 2.99)
+
+# --- Phase 4: 3D room mapping / active learning ---------------------------
+# No extra packages: primitive fitting (PCA OBBs, planes, cylinders) is pure
+# numpy, and the VLM labeler is an offline-safe scaffold (cloud path only
+# activates with --vlm cloud AND an ANTHROPIC_API_KEY in the environment).
+
+# --- Changelog sync to the research Google Doc --------------------------
+google-api-python-client>=2.100.0
+google-auth>=2.23.0
+google-auth-oauthlib>=1.1.0
+
+# --- Phase 3 (not yet used): export / quantization -----------------------
+# onnx>=1.15.0
+# onnxruntime>=1.17.0

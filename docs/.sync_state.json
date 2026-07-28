@@ -1,0 +1,35 @@
+{
+  "doc_id": "1bTt6nxX0rmhd_2e6C1cFmOSUrPG0Xm2V1uvtmGjbamI",
+  "synced": {
+    "ef5c7b635bff1cb6": {
+      "heading": "[2026-07-26] Environment Setup",
+      "content_hash": "316cab4fa33d0dc7",
+      "synced_at": "2026-07-26T19:59:33"
+    },
+    "b8a4e4bc5ed6cb36": {
+      "heading": "[2026-07-26] Phase 1 Vision Engine, Spatial Mapping, and Benchmark Harness",
+      "content_hash": "6ec717d88ad45d60",
+      "synced_at": "2026-07-26T19:59:33"
+    },
+    "bd6c8677245bc56b": {
+      "heading": "[2026-07-26] v2 Upgrade: Threaded Capture, ONNX Acceleration, Threat Taxonomy, DevTools HUD",
+      "content_hash": "cbea55f197093624",
+      "synced_at": "2026-07-26T20:24:08"
+    },
+    "b7331bca25b63e01": {
+      "heading": "[2026-07-26] v3: High-DPI UI, Open-Vocabulary Detection, Tiered Hazards, Phase 2 Bridge",
+      "content_hash": "05fc19475b704cf2",
+      "synced_at": "2026-07-26T20:58:29"
+    },
+    "cc920451578b2822": {
+      "heading": "[2026-07-26] v4: Metric Distance, 3D Audio, Hot-Plug Serial, Snapshot Recorder, 16-Module QA Suite",
+      "content_hash": "d37c747d3ed18fba",
+      "synced_at": "2026-07-26T21:56:13"
+    },
+    "eb59d240cd4b8461": {
+      "heading": "[2026-07-27] v5 (Phase 4): Hardware Auto-Tuning, TTS Voice Guidance, 3D Room Mapping, Active Learning, Audio/UI v2, DC-Motor Throttle",
+      "content_hash": "99a93b81ec5b7ee4",
+      "synced_at": "2026-07-27T17:47:31"
+    }
+  }
+}
