@@ -29,19 +29,36 @@ onnx>=1.15.0                # required only to *export* .pt -> .onnx
 pyserial>=3.5               # USB serial transport + auto-probe port scanner
 
 # --- 3D audio -------------------------------------------------------------
-# No package needed: stereo PCM WAV buffers are synthesized with numpy and
-# played via the stdlib winsound module (Windows). Other platforms and
-# headless runs degrade to a silent buffer sink automatically.
+sounddevice>=0.5.0          # PortAudio playback of numpy stereo buffers
+                            # (verified 0.5.5). Preferred backend; falls back
+                            # to stdlib winsound, then a silent sink, so a
+                            # machine with no output device never crashes.
 
 # --- Phase 4: TTS voice guidance ------------------------------------------
-pyttsx3>=2.90               # OS-native speech (SAPI5 on Windows); a machine
-                            # without a speech driver degrades to a silent
-                            # backend automatically (verified 2.99)
+edge-tts>=7.0.0             # Microsoft neural voices (verified 7.2.8).
+                            # NETWORK service: measured 613-814 ms synthesis
+                            # latency, so urgent hazard warnings deliberately
+                            # bypass it for the local engine below.
+pyttsx3>=2.90               # OS-native speech (SAPI5 on Windows), used for
+                            # low-latency urgent warnings and as the offline
+                            # fallback (verified 2.99)
+
+# --- Phase 4: camera enumeration (Windows) --------------------------------
+pygrabber>=0.2              # DirectShow device names/indices, so a bad
+                            # camera index is caught before OpenCV can hang
+                            # on a dead graph. Non-Windows: enumeration
+                            # returns empty and behaviour is unchanged.
 
 # --- Phase 4: 3D room mapping / active learning ---------------------------
-# No extra packages: primitive fitting (PCA OBBs, planes, cylinders) is pure
-# numpy, and the VLM labeler is an offline-safe scaffold (cloud path only
-# activates with --vlm cloud AND an ANTHROPIC_API_KEY in the environment).
+trimesh>=4.0                # minimum-area (rotating-calipers) OBB fitting;
+                            # measured 5.9% median tighter footprint than the
+                            # PCA fallback, which is retained if absent
+scipy>=1.11                 # cKDTree pruning for collision queries on large
+                            # primitive maps (linear sweep if absent)
+Pillow>=10.0                # crop downscaling before VLM upload (raw bytes
+                            # if absent)
+# The VLM labeler stays offline-safe: the cloud path only activates with
+# --vlm cloud AND an ANTHROPIC_API_KEY in the environment.
 
 # --- Changelog sync to the research Google Doc --------------------------
 google-api-python-client>=2.100.0

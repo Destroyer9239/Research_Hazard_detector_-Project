@@ -95,6 +95,32 @@ class AngularCoverageRing:
 # --------------------------------------------------------------------------
 
 
+#: Long-side cap for crops sent to a VLM. Vision models downsample to a
+#: fixed tile budget anyway, so shipping a full-resolution 1080p crop only
+#: buys upload latency on a laptop tethered to a phone hotspot.
+VLM_CROP_MAX_PX = 512
+
+
+def encode_crop_for_vlm(path: Path, max_px: int = VLM_CROP_MAX_PX) -> bytes:
+    """Downscale a crop with Pillow and return PNG bytes.
+
+    Falls back to the untouched file bytes if Pillow is unavailable or the
+    image cannot be decoded — a labeling nicety must never break the scan.
+    """
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            if max(im.size) > max_px:
+                im.thumbnail((max_px, max_px), Image.LANCZOS)
+            import io
+            buf = io.BytesIO()
+            im.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    except Exception:
+        return Path(path).read_bytes()
+
+
 class VLMLabeler:
     """Multi-angle crop → class label, with a local-first fallback chain.
 
@@ -144,7 +170,7 @@ class VLMLabeler:
             content: list[dict] = []
             for p in list(crop_paths)[:4]:
                 data = base64.standard_b64encode(
-                    Path(p).read_bytes()).decode("ascii")
+                    encode_crop_for_vlm(Path(p))).decode("ascii")
                 content.append({"type": "image", "source": {
                     "type": "base64", "media_type": "image/png",
                     "data": data}})
@@ -547,6 +573,30 @@ def self_test() -> None:
         finally:
             if old is not None:
                 os.environ["ANTHROPIC_API_KEY"] = old
+
+        # Pillow crop encoding: oversized crops are downscaled below the cap,
+        # small ones are left alone, and a corrupt file degrades to raw bytes
+        # instead of raising.
+        import cv2
+        big_path = td / "big_crop.png"
+        cv2.imwrite(str(big_path), np.full((1400, 900, 3), 128, np.uint8))
+        encoded = encode_crop_for_vlm(big_path)
+        assert len(encoded) < big_path.stat().st_size
+        try:
+            from PIL import Image
+            import io
+            with Image.open(io.BytesIO(encoded)) as im:
+                assert max(im.size) == VLM_CROP_MAX_PX, im.size
+                assert im.size == (329, 512), f"aspect not preserved: {im.size}"
+            small_path = td / "small_crop.png"
+            cv2.imwrite(str(small_path), np.full((64, 48, 3), 200, np.uint8))
+            with Image.open(io.BytesIO(encode_crop_for_vlm(small_path))) as im:
+                assert im.size == (48, 64), "small crops must not be upscaled"
+        except ImportError:
+            pass
+        junk = td / "not_an_image.png"
+        junk.write_bytes(b"definitely not a png")
+        assert encode_crop_for_vlm(junk) == b"definitely not a png"
 
         # HUD state shape.
         assert eng.hud_state() is None

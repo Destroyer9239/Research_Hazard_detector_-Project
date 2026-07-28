@@ -14,12 +14,14 @@ Two representations, two purposes
    discarded, files rotate at a fixed line count, and a free-disk-space guard
    stops logging (never the pipeline) if the volume runs low.
 2. **Light primitive map** — points are continuously compressed into
-   simplified geometric primitives: oriented bounding boxes (PCA-fit in the
-   ground plane), vertical bounding planes for wall-like classes, and
-   bounding cylinders for pole-like classes. Proximity queries hit these
-   primitives — a handful of closed-form distance tests — instead of dense
-   point clouds, so collision checks cost microseconds regardless of how
-   many hours of raw data the session has accumulated.
+   simplified geometric primitives: oriented bounding boxes (minimum-area
+   rectangle in the ground plane via trimesh's rotating calipers, PCA
+   fallback), vertical bounding planes for wall-like classes, and bounding
+   cylinders for pole-like classes. Proximity queries hit these primitives —
+   a handful of closed-form distance tests, KD-tree-pruned
+   (``scipy.spatial.cKDTree``) once the map grows past a few dozen shapes —
+   instead of dense point clouds, so collision checks cost microseconds
+   regardless of how many hours of raw data the session has accumulated.
 
 Coordinate frame and honesty
 ----------------------------
@@ -110,6 +112,16 @@ class OrientedBox:
     def contains(self, p: Sequence[float]) -> bool:
         return self.distance_to(p) == 0.0
 
+    @property
+    def center3(self) -> tuple[float, float, float]:
+        return self.center
+
+    @property
+    def bound_radius(self) -> float:
+        """Radius of a sphere at ``center3`` guaranteed to contain the shape
+        (used by the KD-tree pruner's conservative candidate expansion)."""
+        return math.sqrt(sum(e * e for e in self.extents))
+
 
 @dataclass
 class BoundingPlane:
@@ -146,6 +158,14 @@ class BoundingPlane:
         ov = max(0.0, abs(dv) - self.half_v)
         return math.sqrt(dn * dn + ou * ou + ov * ov)
 
+    @property
+    def center3(self) -> tuple[float, float, float]:
+        return self.center
+
+    @property
+    def bound_radius(self) -> float:
+        return math.hypot(self.half_u, self.half_v)
+
 
 @dataclass
 class BoundingCylinder:
@@ -167,42 +187,117 @@ class BoundingCylinder:
         dy = max(0.0, self.y_min - p[1], p[1] - self.y_max)
         return math.hypot(dr, dy)
 
+    @property
+    def center3(self) -> tuple[float, float, float]:
+        return (self.center_xz[0], (self.y_min + self.y_max) / 2.0,
+                self.center_xz[1])
+
+    @property
+    def bound_radius(self) -> float:
+        return math.hypot(self.radius, (self.y_max - self.y_min) / 2.0)
+
 
 # --------------------------------------------------------------------------
 # Primitive fitting
 # --------------------------------------------------------------------------
 
 
+def _yaw_rot(yaw_deg: float) -> np.ndarray:
+    a = math.radians(-yaw_deg)
+    return np.array([[math.cos(a), -math.sin(a)],
+                     [math.sin(a), math.cos(a)]])
+
+
+def _rotated_extents(centered_xz: np.ndarray, yaw_deg: float) -> tuple[float, float]:
+    """Covering half-extents (span-based) of an XZ cloud in a yaw frame.
+
+    Half the min→max *span*, not the max deviation from the centroid: an
+    asymmetric cloud's centroid sits off the rectangle centre, and a
+    centroid-symmetric box would have to inflate to cover the far side.
+    The matching centre offset comes from :func:`_rotated_mid`.
+    """
+    local = centered_xz @ _yaw_rot(yaw_deg).T
+    span = local.max(axis=0) - local.min(axis=0)
+    return max(0.05, float(span[0]) / 2.0), max(0.05, float(span[1]) / 2.0)
+
+
+def _rotated_mid(centered_xz: np.ndarray, yaw_deg: float) -> tuple[float, float]:
+    """World-frame offset from the centroid to the covering box's centre."""
+    rot = _yaw_rot(yaw_deg)
+    local = centered_xz @ rot.T
+    mid_local = (local.max(axis=0) + local.min(axis=0)) / 2.0
+    mid_world = mid_local @ rot
+    return float(mid_world[0]), float(mid_world[1])
+
+
+def _pca_yaw(centered_xz: np.ndarray) -> float:
+    """Dominant-eigenvector yaw — the dependency-free fallback fitter."""
+    if len(centered_xz) < 3:
+        return 0.0
+    cov = np.cov(centered_xz.T)
+    if not np.all(np.isfinite(cov)):
+        return 0.0
+    evals, evecs = np.linalg.eigh(np.atleast_2d(cov))
+    major = evecs[:, int(np.argmax(evals))]
+    return math.degrees(math.atan2(major[1], major[0]))
+
+
+def _min_area_yaw(centered_xz: np.ndarray) -> Optional[float]:
+    """Minimum-area rectangle yaw via trimesh (rotating calipers on the
+    convex hull). Returns None when trimesh/scipy are unavailable or the
+    cloud is degenerate — callers fall back to PCA.
+
+    Why bother: PCA covariance orients along the point *density*, which for
+    an L-shaped or unevenly sampled cluster can sit tens of degrees off the
+    true silhouette; the minimum-area rectangle is a property of the hull
+    geometry alone. The yaw is extracted from the transform and the extents
+    are recomputed by our own rotation, so trimesh's frame conventions can
+    never silently flip a box.
+    """
+    if len(centered_xz) < 3:
+        return None
+    try:
+        import trimesh
+        to_origin, _ext = trimesh.bounds.oriented_bounds_2D(centered_xz)
+        r = np.asarray(to_origin)[:2, :2]     # world→rect rotation
+        # Rect→world x-axis is the first column of the inverse (= transpose).
+        return math.degrees(math.atan2(float(r[0, 1]), float(r[0, 0])))
+    except Exception:
+        return None
+
+
 def fit_obb(points: np.ndarray, label: str = "",
             track_key: str = "") -> OrientedBox:
-    """PCA-fit a yaw-oriented box in the ground (XZ) plane.
+    """Fit a yaw-oriented (gravity-aligned) covering box in the XZ plane.
 
-    The yaw comes from the dominant eigenvector of the XZ covariance; height
-    is taken directly from the Y extent. Extents use min/max of the rotated
-    cloud rather than sigma multiples: for collision safety the box must
-    *cover* the evidence, not summarise it.
+    Yaw candidates come from the minimum-area rectangle (trimesh rotating
+    calipers) and from PCA; whichever yields the smaller covering rectangle
+    wins, so a trimesh regression can never produce a *worse* box than the
+    old PCA fitter. Height is taken directly from the Y extent. Extents use
+    min/max of the rotated cloud rather than sigma multiples: for collision
+    safety the box must *cover* the evidence, not summarise it. Yaw-only is
+    deliberate — indoor obstacles rest on the floor, so pitch/roll freedom
+    would only let noise tilt the box.
     """
     pts = np.asarray(points, dtype=np.float64)
     xz = pts[:, [0, 2]]
     mean_xz = xz.mean(axis=0)
     centered = xz - mean_xz
-    yaw = 0.0
-    if len(pts) >= 3:
-        cov = np.cov(centered.T)
-        if np.all(np.isfinite(cov)):
-            evals, evecs = np.linalg.eigh(np.atleast_2d(cov))
-            major = evecs[:, int(np.argmax(evals))]
-            yaw = math.degrees(math.atan2(major[1], major[0]))
-    a = math.radians(-yaw)
-    rot = np.array([[math.cos(a), -math.sin(a)],
-                    [math.sin(a), math.cos(a)]])
-    local = centered @ rot.T
-    ex = max(0.05, float(np.abs(local[:, 0]).max()))
-    ez = max(0.05, float(np.abs(local[:, 1]).max()))
+
+    candidates = [_pca_yaw(centered)]
+    min_area = _min_area_yaw(centered)
+    if min_area is not None:
+        candidates.append(min_area)
+    yaw, ex, ez = min(
+        ((y, *_rotated_extents(centered, y)) for y in candidates),
+        key=lambda c: c[1] * c[2])
+    off_x, off_z = _rotated_mid(centered, yaw)
+
     y_min, y_max = float(pts[:, 1].min()), float(pts[:, 1].max())
     ey = max(0.05, (y_max - y_min) / 2.0)
     return OrientedBox(
-        center=(float(mean_xz[0]), (y_min + y_max) / 2.0, float(mean_xz[1])),
+        center=(float(mean_xz[0]) + off_x, (y_min + y_max) / 2.0,
+                float(mean_xz[1]) + off_z),
         extents=(ex, ey, ez), yaw_deg=yaw, label=label, track_key=track_key,
         n_points=len(pts))
 
@@ -280,33 +375,78 @@ def fit_primitive(label: str, points: np.ndarray, track_key: str = ""):
 class CollisionEngine:
     """Proximity queries against the compressed primitive map.
 
-    Every primitive exposes a closed-form ``distance_to``; a query is a
-    linear sweep over tens of primitives, not thousands of points — measured
-    in the self-test at well under a millisecond for a full map. Queries take
-    a snapshot reference of the primitive list, so the mapper thread can
-    republish a new list concurrently without locking the vision loop.
+    Every primitive exposes a closed-form ``distance_to``. Small maps use a
+    linear sweep (measured at microseconds); once the map exceeds
+    ``KDTREE_MIN`` primitives, a ``scipy.spatial.cKDTree`` over primitive
+    centres prunes the sweep: the k nearest centres seed a best distance,
+    then a conservative ball query (``best + max bound_radius``) yields the
+    only primitives that could possibly beat it — any primitive with exact
+    distance < best has centre distance ≤ best + its bounding radius, so
+    the candidate set provably contains the true minimum. The self-test
+    asserts exact equivalence with brute force on randomized maps.
+
+    Queries take an atomic snapshot tuple, so the mapper thread can
+    republish concurrently without locking the vision loop.
     """
 
+    KDTREE_MIN = 48
+
     def __init__(self) -> None:
-        self.primitives: list = []
+        self._snap: tuple = ([], None, 0.0)   # (primitives, tree, max_radius)
+
+    @property
+    def primitives(self) -> list:
+        return self._snap[0]
 
     def publish(self, primitives: list) -> None:
-        self.primitives = primitives          # atomic reference swap
+        tree = None
+        max_radius = 0.0
+        if len(primitives) >= self.KDTREE_MIN:
+            try:
+                from scipy.spatial import cKDTree
+                centers = np.array([p.center3 for p in primitives])
+                max_radius = max(p.bound_radius for p in primitives)
+                tree = cKDTree(centers)
+            except Exception:
+                tree = None               # scipy absent → linear sweep
+        self._snap = (primitives, tree, max_radius)   # atomic swap
 
     def nearest(self, point: Sequence[float] = (0.0, 0.0, 0.0),
                 exclude_track: str = "") -> tuple[Optional[object], float]:
+        primitives, tree, max_radius = self._snap
+        if tree is None or exclude_track:
+            best, best_d = None, float("inf")
+            for prim in primitives:
+                if exclude_track and prim.track_key == exclude_track:
+                    continue
+                d = prim.distance_to(point)
+                if d < best_d:
+                    best, best_d = prim, d
+            return best, best_d
+
+        p = np.asarray(point, dtype=np.float64)
+        _, seed_idx = tree.query(p, k=min(8, len(primitives)))
         best, best_d = None, float("inf")
-        for prim in self.primitives:
-            if exclude_track and prim.track_key == exclude_track:
-                continue
-            d = prim.distance_to(point)
+        for i in np.atleast_1d(seed_idx):
+            d = primitives[int(i)].distance_to(point)
             if d < best_d:
-                best, best_d = prim, d
+                best, best_d = primitives[int(i)], d
+        for i in tree.query_ball_point(p, r=best_d + max_radius):
+            d = primitives[int(i)].distance_to(point)
+            if d < best_d:
+                best, best_d = primitives[int(i)], d
         return best, best_d
 
     def within(self, radius: float,
                point: Sequence[float] = (0.0, 0.0, 0.0)) -> list:
-        return [p for p in self.primitives if p.distance_to(point) <= radius]
+        primitives, tree, max_radius = self._snap
+        if tree is not None:
+            candidates = tree.query_ball_point(
+                np.asarray(point, dtype=np.float64), r=radius + max_radius)
+            pool = (primitives[int(i)] for i in candidates)
+        else:
+            pool = primitives
+        return [p for p in pool if p.distance_to(point) <= radius]
 
 
 # --------------------------------------------------------------------------
@@ -599,9 +739,44 @@ def self_test() -> None:
     assert fit_primitive("desk", world).kind == "obb"
     assert fit_primitive("rug", cyl_pts).kind == "plane"
 
+    # Minimum-area fit must never be worse than the PCA fallback (it is
+    # allowed to tie, e.g. on symmetric clouds).
+    centered = world[:, [0, 2]] - world[:, [0, 2]].mean(axis=0)
+    pca_ex, pca_ez = _rotated_extents(centered, _pca_yaw(centered))
+    fit_ex, fit_ez = obb.extents[0], obb.extents[2]
+    assert fit_ex * fit_ez <= pca_ex * pca_ez + 1e-9, \
+        "min-area candidate selection regressed below the PCA baseline"
+    # Global optimality: the chosen yaw's covering rectangle must beat (or
+    # tie) every yaw in a 1° sweep — the property PCA alone cannot promise.
+    # An L-shaped cluster exercises it, since neither the density axis nor
+    # the world axes are optimal there.
+    ell = np.vstack([
+        np.stack([rng.uniform(0.0, 2.0, 300), rng.uniform(0, 0.5, 300),
+                  rng.uniform(0.0, 0.3, 300)], axis=1),
+        np.stack([rng.uniform(0.0, 0.3, 300), rng.uniform(0, 0.5, 300),
+                  rng.uniform(0.0, 1.2, 300)], axis=1),
+    ])
+    ell_obb = fit_obb(ell, "desk")
+    ell_c = ell[:, [0, 2]] - ell[:, [0, 2]].mean(axis=0)
+    fit_area = ell_obb.extents[0] * ell_obb.extents[2]
+    sweep_best = min(
+        (lambda e: e[0] * e[1])(_rotated_extents(ell_c, float(yaw)))
+        for yaw in range(0, 180))
+    assert fit_area <= sweep_best * 1.01 + 1e-9, \
+        (f"min-area fit ({fit_area:.4f}) lost to a swept yaw "
+         f"({sweep_best:.4f})")
+
+    # Safety property that outranks tightness: the box must COVER every
+    # observed point. A tighter fit that leaks points would under-report
+    # proximity to a real obstacle.
+    for cloud, fitted in ((ell, ell_obb), (world, obb)):
+        assert all(fitted.distance_to(p) < 1e-9 for p in cloud), \
+            "fitted OBB does not cover all of its own points"
+
     # Collision engine: nearest + within + snapshot semantics + speed.
     eng = CollisionEngine()
     eng.publish([obb, wall, cyl])
+    assert eng._snap[1] is None, "3 primitives must not build a KD-tree"
     prim, d = eng.nearest((0.0, 1.0, 0.0))
     assert prim is not None and d > 0
     dists = sorted(p.distance_to((0.0, 1.0, 0.0)) for p in eng.primitives)
@@ -612,6 +787,44 @@ def self_test() -> None:
         eng.nearest((0.0, 1.0, 0.0))
     per_query_us = (time.perf_counter() - t0) * 1e6 / 1000
     assert per_query_us < 1000, f"query too slow: {per_query_us:.0f} µs"
+
+    # KD-tree pruning must be *exactly* equivalent to the brute-force sweep
+    # on a randomized large map (correctness first, speed second).
+    big: list = []
+    for i in range(CollisionEngine.KDTREE_MIN + 40):
+        cx, cz = rng.uniform(-20, 20, 2)
+        kind = i % 3
+        if kind == 0:
+            big.append(OrientedBox((cx, 1.0, cz),
+                                   tuple(rng.uniform(0.1, 1.5, 3)),
+                                   float(rng.uniform(-90, 90)), "desk", f"d{i}"))
+        elif kind == 1:
+            big.append(BoundingCylinder((cx, cz), float(rng.uniform(0.05, 0.5)),
+                                        0.0, float(rng.uniform(0.5, 2.5)),
+                                        "pole", f"p{i}"))
+        else:
+            ang = float(rng.uniform(0, math.pi))
+            big.append(BoundingPlane(
+                (cx, 1.2, cz), (-math.sin(ang), 0.0, math.cos(ang)),
+                (math.cos(ang), 0.0, math.sin(ang)),
+                float(rng.uniform(0.5, 3.0)), float(rng.uniform(0.5, 1.5)),
+                "wall", f"w{i}"))
+    eng_big = CollisionEngine()
+    eng_big.publish(big)
+    if eng_big._snap[1] is not None:          # scipy present: verify pruning
+        for _ in range(40):
+            q = tuple(rng.uniform(-25, 25, 3))
+            brute = min(big, key=lambda pr: pr.distance_to(q))
+            got, got_d = eng_big.nearest(q)
+            assert abs(got_d - brute.distance_to(q)) < 1e-9, \
+                "KD-tree pruning diverged from brute force"
+            w_fast = {id(p) for p in eng_big.within(3.0, q)}
+            w_brute = {id(p) for p in big if p.distance_to(q) <= 3.0}
+            assert w_fast == w_brute, "within() pruning diverged"
+    else:
+        raise AssertionError(
+            "scipy is installed but the KD-tree was not built above the "
+            "primitive-count threshold")
 
     # Sample-point projection: bearing 0 puts the centre straight ahead.
     pts = detection_sample_points(3.0, 0.0, 1.7, 0.6)

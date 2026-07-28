@@ -63,7 +63,16 @@ threads behind lock-free or lock-cheap handoffs (a tuple assignment for
 audio, a lock+append for the mapper, a bounded deque for TTS). Measured
 impact of enabling 3D room mapping *and* active learning simultaneously:
 **18.53 ms → 18.49 ms mean frame time** — i.e. within run-to-run noise,
-zero net cost on the frame path.
+zero net cost on the frame path. The guarantee is enforced numerically, not
+by comment: the audio call the vision loop makes costs **0.11 µs** and the
+test suite fails above 5 µs; `VoiceNavigator.say()` returns in **0.007 ms**.
+
+**Latency-aware dual-voice TTS.** Microsoft neural voices (`edge-tts`) carry
+guidance speech, but they are a network round trip — **measured 613–814 ms
+before the first sample plays**. At walking pace that is about a metre of
+travel, so hazard warnings deliberately bypass the neural voice for the
+local engine, which starts speaking near-instantly. Urgency selects the
+voice; quality is only worth paying for when latency does not matter.
 
 **ONNX Runtime acceleration.** Identical YOLOv8n weights run 11.7 ms
 (PyTorch FP32) → 6.9 ms (ONNX Runtime) per inference on the same CPU — a
@@ -98,9 +107,11 @@ measurement-first with hardware guard rails; explicit CLI flags always win.
 **3D room mapping with heavy→light compression (deliberately SLAM-free).**
 Raw observations stream to disk unabridged (JSONL chunks with a free-disk
 guard) while a live compressor fits **simplified geometric primitives** —
-PCA-oriented bounding boxes, bounded wall/floor planes, bounding cylinders —
-so proximity queries hit closed-form distance tests (**< 5 µs per full-map
-query**, measured) instead of dense point clouds. There is no SLAM and no
+minimum-area oriented bounding boxes (trimesh rotating calipers, **5.9 %
+median tighter** than the PCA fallback over 200 randomized clouds), bounded
+wall/floor planes, bounding cylinders — so proximity queries hit closed-form
+distance tests (**< 5 µs per full-map query**, measured, KD-tree-pruned
+above 48 primitives) instead of dense point clouds. There is no SLAM and no
 odometry; the camera is assumed static while mapping, and every session's
 metadata records exactly that provenance.
 
@@ -152,6 +163,13 @@ Full per-frame distributions in [`benchmarks/`](benchmarks/).
 | v4 | YOLO-World (29 prompts), 1440p | 35.2 ms | 45.6 ms | 49.9 ms | 22.2 |
 | v5 | YOLOv8n ONNX, 1440p, Phase 4 subsystems idle | 5.8 ms | 18.5 ms | 27.0 ms | 54.2 |
 | v5 | **+ room mapping + active learning ON** | 5.9 ms | 18.5 ms | 26.8 ms | **54.5** |
+| v6 | YOLOv8n ONNX, 1440p, upgraded library stack | 6.3 ms | 20.0 ms | 29.2 ms | 50.3 |
+
+The v5→v6 difference is **measurement noise, not a regression**: the library
+refactor does not touch the inference path, and four repeat runs under
+identical conditions spanned 17.79–22.13 ms total. Single-run deltas under
+~4 ms on this machine are not interpretable, and the raw runs are tracked
+rather than re-rolled until a favourable number appeared.
 
 Three findings worth quoting:
 
@@ -183,7 +201,12 @@ pip install -r requirements.txt
 ```
 
 Notable dependencies: `ultralytics` (YOLOv8 / YOLO-World), `onnxruntime`,
-`opencv-python`, `pyserial`, `psutil`, `pyttsx3` (TTS; SAPI5 on Windows).
+`opencv-python`, `pyserial`, `psutil`, `edge-tts` + `pyttsx3` (neural and
+local speech), `sounddevice` (PortAudio), `pygrabber` (DirectShow camera
+enumeration), `trimesh` + `scipy` (primitive fitting, collision pruning),
+`Pillow`. **Every one of these degrades rather than fails**: no output
+device → silent sink; no network → local voice; no pygrabber → plain OpenCV
+indices; no trimesh/scipy → PCA fitting and linear collision sweep.
 YOLO-World additionally pulls CLIP on first use of `set_classes()`
 (~338 MB one-off download; prompt encoding is a ~12 s startup cost, never
 per-frame). Model weights (`yolov8n.pt`, `yolov8n.onnx`,
@@ -235,8 +258,11 @@ python src/edge_detector.py
 python src/edge_detector.py --model yolov8s-worldv2.pt --devtools
 
 # Full QA suites — no hardware, no network required
-python src/edge_detector.py --self-test        # 24 modules
+python src/edge_detector.py --self-test        # 25 modules
 python src/serial_bridge.py --self-test        # 17 checks
+
+# List real capture devices (DirectShow names) before picking --source
+python src/edge_detector.py --list-cameras
 
 # Hardware simulation: exercise the full serial path with no board attached
 python src/serial_bridge.py --simulate --demo

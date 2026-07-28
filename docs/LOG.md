@@ -4,6 +4,109 @@ Chronological record of implementation, benchmarking, and design decisions.
 **Newest entries first.** Each `## ` heading is one entry and is the sync key
 used by `src/sync_docs.py`; entries are treated as immutable once synced.
 
+## [2026-07-27] v6: High-Performance Library Stack — Neural TTS, PortAudio, DirectShow Camera Probe, Min-Area OBB Fitting
+
+**Files modified**
+- `src/voice_navigator.py` — `EdgeTTSBackend` (Microsoft neural voices via
+  edge-tts + winmm MCI playback), reachability gate, three-tier demotion
+  chain, urgency-based voice routing
+- `src/edge_detector.py` — `SounddeviceBackend` (PortAudio numpy playback),
+  audio cadence compensation, `enumerate_cameras` / `resolve_camera_source`
+  (pygrabber DirectShow), `--list-cameras`, urgent hazard warnings, +1
+  self-test module (24 → 25)
+- `src/room_mapper.py` — minimum-area OBB fitting via trimesh rotating
+  calipers, span-based covering extents, `scipy.spatial.cKDTree` collision
+  pruning
+- `src/active_learning.py` — Pillow crop downscaling before VLM upload
+- `requirements.txt` — the six new dependencies, each with its fallback
+
+**Neural TTS with a measured latency finding.** edge-tts (`en-US-AriaNeural`)
+now leads the voice chain, with playback through winmm MCI so no ffmpeg or
+pydub is needed. Measured on the dev machine: **613–814 ms of network
+synthesis before a single sample plays**, versus near-instant start for
+local SAPI5. At 1.4 m/s that is roughly a metre of walking before a
+collision warning begins — unacceptable for a warning, irrelevant for a
+training prompt. So **urgency now picks the voice**: `urgent=True` (which
+NEAR hazard warnings in the main loop now set) routes to the low-latency
+local engine, everything else gets the clearer neural voice. The fast engine
+is built lazily on the worker thread because SAPI5 COM objects are
+apartment-threaded. Full chain: edge-tts → pyttsx3 → silent, with one
+demotion + one retry per failure rather than a jump straight to silence.
+Verified live: `say()` returns in **0.007 ms**, neural voice synthesized and
+played, `demotions=0`.
+
+**PortAudio audio, and a cadence bug it exposed.** `sounddevice` now plays
+the synthesized numpy stereo buffers directly (cross-platform; winsound and
+silent sink remain as fallbacks). Measuring the real device revealed that
+`sd.play()` costs **20–44 ms to submit**, which the old loop would have
+added on top of every beep gap — stretching the 200 ms NEAR period by ~20 %
+and blurring exactly the cadence that distinguishes severity bands. The
+worker now charges submission time against the gap (floored at 20 ms).
+Regression test uses a deliberately 90 ms-slow backend and asserts the beat
+count holds. The frame-path guarantee is now a **numeric assertion, not a
+comment**: `AudioSpatializer.update()` measured at **0.11 µs/call**, with
+the test failing above 5 µs.
+
+**DirectShow camera probe.** `pygrabber` enumerates real device names and
+indices before OpenCV touches a graph, so a non-existent `--source 3` is
+redirected to a real device with a warning instead of hanging or delivering
+an eternal black frame. `--list-cameras` prints the device table. Verified
+live against the C920: `Capture devices: 0: HD Pro Webcam C920`, real
+capture at 1280×720. Non-Windows platforms return an empty list and behave
+exactly as before.
+
+**Minimum-area OBB fitting — and a latent bug it exposed.** Ground-plane
+boxes now take the tighter of two yaw candidates: trimesh's rotating-caliper
+minimum-area rectangle and the original PCA eigenvector, so a trimesh
+regression can never produce a worse box. Over 200 randomized clouds
+(L-shapes, slabs, asymmetric blob pairs) the min-area candidate won **190,
+tied 10, lost 0**, with a **median 5.9 % and best-case 18.8 % tighter
+footprint**.
+
+Building the comparison surfaced a real defect in the *existing* fitter:
+extents were measured as maximum deviation **from the centroid**, which for
+any asymmetric cluster inflates the box to stay centroid-symmetric — an
+L-shape's centroid does not sit at its bounding rectangle's centre. Extents
+are now the min→max span with a matching centre offset. A new test asserts
+the safety property that outranks tightness: **the fitted box must contain
+every point it was fitted to.**
+
+**KD-tree collision pruning.** Maps above 48 primitives build a
+`scipy.spatial.cKDTree` over primitive centres; a query seeds a best
+distance from the k nearest centres, then a conservative ball query of
+`best + max bound_radius` provably contains the true minimum. The test
+asserts **exact equivalence with brute force** over 40 randomized queries on
+an 88-primitive map — correctness first, speed second. Below the threshold
+the linear sweep is retained, since it was already microseconds.
+
+**Pillow crop encoding.** Crops are downscaled to a 512 px long side before
+VLM upload (vision models tile-downsample anyway; full-resolution crops only
+buy upload latency on a tethered laptop). Aspect preserved, small crops not
+upscaled, corrupt files degrade to raw bytes.
+
+**Benchmarks** — 640×480 synthetic, 320 px ONNX, 1440p HUD, CPU, headless
+`--force-render`, n=80 after 15 warmup, `--profile off`:
+
+| Build | inference | draw | total | FPS |
+|---|---|---|---|---|
+| v5 (pre-refactor) | 5.84 ms | 8.18 ms | 18.53 ms | 54.2 |
+| v6 (this refactor) | 6.32 ms | 8.37 ms | 20.00 ms | 50.3 |
+
+**This delta is measurement noise, not a regression, and the raw runs say
+so.** The refactor does not touch the inference path at all, yet the first
+post-refactor run reported 22.13 ms total / 7.30 ms inference. Four repeat
+runs under identical conditions gave totals of 22.13, 18.64, 18.77 and
+17.79 ms — a 4.3 ms spread on an unchanged code path, straddling the v5
+figure. The outlier was background machine contention. Reported here rather
+than quietly re-running until a favourable number appeared; single-run
+deltas under ~4 ms on this machine are not interpretable.
+
+**Not validated** — no physical Arduino (unchanged). edge-tts requires
+network; the offline path is exercised by the reachability gate but the
+cloud VLM path remains untested against the live API. The C920 delivered
+~49 ms mean frame age at 720p, well above the synthetic source's ~8 ms,
+reconfirming that sensor rate dominates once inference is fast.
+
 ## [2026-07-27] v5 (Phase 4): Hardware Auto-Tuning, TTS Voice Guidance, 3D Room Mapping, Active Learning, Audio/UI v2, DC-Motor Throttle
 
 **Files modified / added**

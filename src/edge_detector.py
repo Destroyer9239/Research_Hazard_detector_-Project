@@ -884,6 +884,52 @@ def _synthetic_frame(index: int, w: int, h: int) -> np.ndarray:
     return frame
 
 
+def enumerate_cameras() -> list[tuple[int, str]]:
+    """Real capture-device names and indices via DirectShow (pygrabber).
+
+    OpenCV's numeric camera indices are opaque: opening a non-existent
+    DirectShow index can hang for seconds or deliver an eternal black
+    frame instead of failing. Enumerating the actual device list first
+    lets startup validate the index, name the device in the logs, and
+    fall back *before* touching a bad graph. Non-Windows platforms and
+    machines where pygrabber cannot build a filter graph return [] and the
+    caller behaves exactly as before.
+    """
+    if sys.platform != "win32":
+        return []
+    try:
+        from pygrabber.dshow_graph import FilterGraph
+        return list(enumerate(FilterGraph().get_input_devices()))
+    except Exception:
+        return []
+
+
+def resolve_camera_source(
+    spec: str, cams: Optional[list[tuple[int, str]]] = None,
+) -> tuple[str, str]:
+    """Validate a numeric source spec against the enumerated device list.
+
+    Returns ``(resolved_spec, note)``: the spec is passed through untouched
+    when it is non-numeric, when enumeration is unavailable, or when the
+    index exists; an out-of-range index is redirected to the first real
+    device with an explanatory note (zero-crash guarantee — a typo'd
+    ``--source 3`` must degrade, not hang the DirectShow graph).
+    """
+    if not spec.isdigit():
+        return spec, ""
+    cams = enumerate_cameras() if cams is None else cams
+    if not cams:
+        return spec, ""
+    idx = int(spec)
+    for i, name in cams:
+        if i == idx:
+            return spec, f"camera {idx}: {name}"
+    first_idx, first_name = cams[0]
+    return str(first_idx), (
+        f"camera index {idx} does not exist; using {first_idx} "
+        f"({first_name}) instead")
+
+
 class ThreadedFrameSource:
     """Background grabber; readers always get the newest frame.
 
@@ -1182,8 +1228,61 @@ class WinsoundBackend:
             pass
 
 
+def wav_bytes_to_stereo_pcm(buf: bytes) -> np.ndarray:
+    """Parse the in-memory RIFF from :func:`synth_stereo_wave` back into an
+    int16 ``(n, 2)`` array. The 44-byte offset is safe because this project
+    writes its own canonical-header WAVs; this is not a general WAV parser."""
+    return np.frombuffer(buf[44:], dtype=np.int16).reshape(-1, 2)
+
+
+class SounddeviceBackend:
+    """PortAudio playback of NumPy stereo buffers via ``sounddevice``.
+
+    Preferred over winsound because it is cross-platform, hands PortAudio
+    the int16 array with no temp-file or SND_MEMORY copy semantics, and
+    honours per-call sample rates. ``sd.play`` starts an output stream on
+    PortAudio's own thread and returns immediately, so the spatializer
+    worker keeps its non-blocking contract — and the *vision loop* still
+    only ever performs an attribute assignment, so beep synthesis adds
+    0.00 ms to the frame path by construction (same guarantee as before,
+    now with a better device layer).
+
+    A machine with no stereo output device fails construction, which drops
+    the chain to winsound (Windows) or silence — never an exception at
+    frame time.
+    """
+
+    name = "sounddevice"
+
+    def __init__(self) -> None:
+        import sounddevice as sd
+        self._sd = sd
+        dev = sd.query_devices(kind="output")   # raises with no output device
+        if int(dev.get("max_output_channels", 0)) < 2:
+            raise RuntimeError("default output device is not stereo")
+
+    def play(self, buf: bytes) -> None:
+        # Successive calls implicitly stop the previous beep, matching the
+        # winsound SND_ASYNC behaviour the cadence logic was tuned against.
+        self._sd.play(wav_bytes_to_stereo_pcm(buf), AUDIO_RATE, blocking=False)
+
+    def stop(self) -> None:
+        try:
+            self._sd.stop()
+        except Exception:
+            pass
+
+
 def default_audio_backend():
-    """Best available backend; silent fallback rather than any crash."""
+    """Best available backend; silent fallback rather than any crash.
+
+    Chain: sounddevice (PortAudio, cross-platform) → winsound (Windows) →
+    silent sink.
+    """
+    try:
+        return SounddeviceBackend()
+    except Exception:
+        pass
     if sys.platform == "win32":
         try:
             return WinsoundBackend()
@@ -1240,6 +1339,9 @@ class AudioSpatializer:
         self.cue_volume = cue_volume
         self.wave = wave if wave in WAVE_TYPES else "sine"
         self.last_played: Optional[tuple[float, float, float, int]] = None
+        #: Wall-clock cost of the last backend submission, compensated out of
+        #: the cadence gap by the worker loop.
+        self.last_submit_ms = 0.0
         self._sev: tuple[int, int, int] = (0, 0, 0)
         self._closest_m: Optional[float] = None
         self._cache: dict[tuple, bytes] = {}
@@ -1306,12 +1408,22 @@ class AudioSpatializer:
                     self._cache.clear()
                 self._cache[key] = buf
             self.last_played = (freq, left, right, worst)
+            t_play = time.perf_counter()
             try:
                 self.backend.play(buf)
             except Exception:
                 # Audio driver failure must never take the pipeline down.
                 self.backend = NullAudioBackend()
-            self._stop.wait((beep_ms + silence_ms) / 1000.0)
+            # Charge the backend's own submission cost against the gap.
+            # PortAudio's play() spends 20-40 ms opening/reusing a stream,
+            # which would otherwise stretch a 200 ms NEAR period by ~20% and
+            # blur the cadence that distinguishes severity bands. Never wait
+            # less than 20 ms, so a pathologically slow backend degrades to a
+            # faster rhythm rather than a busy loop.
+            submit_ms = (time.perf_counter() - t_play) * 1000.0
+            self.last_submit_ms = submit_ms
+            self._stop.wait(max(0.02,
+                                (beep_ms + silence_ms - submit_ms) / 1000.0))
 
     def stop(self) -> None:
         self._stop.set()
@@ -3348,6 +3460,50 @@ def _t21_audio_v2_waves_and_volume() -> None:
     spa3.stop()
     assert spa3.backend.play_count == 0, "muted-by-volume must not play"
 
+    # sounddevice path: the RIFF→NumPy bridge must reproduce the exact PCM
+    # (this is what PortAudio receives), and the backend chain must resolve
+    # to something playable without raising. No audio is emitted here.
+    buf2 = synth_stereo_wave(800, 120, 1.0, 0.25)
+    pcm2 = wav_bytes_to_stereo_pcm(buf2)
+    assert pcm2.shape == (int(AUDIO_RATE * 0.120), 2) and pcm2.dtype == np.int16
+    flat = np.frombuffer(buf2[44:], dtype=np.int16)
+    assert np.array_equal(pcm2[:, 0], flat[0::2]), "left channel scrambled"
+    assert np.array_equal(pcm2[:, 1], flat[1::2]), "right channel scrambled"
+    backend = default_audio_backend()
+    assert backend.name in ("sounddevice", "winsound", "silent")
+    assert hasattr(backend, "play") and hasattr(backend, "stop")
+    backend.stop()   # must be safe with nothing playing
+
+    # The vision loop's ONLY audio call must stay effectively free — this is
+    # the "0.00 ms frame latency" contract, so it gets a hard numeric bound
+    # rather than a comment.
+    spa4 = AudioSpatializer(enabled=False, backend=NullAudioBackend())
+    t0 = time.perf_counter()
+    for _ in range(20000):
+        spa4.update((3, 1, 0), closest_m=1.4)
+    per_call_us = (time.perf_counter() - t0) * 1e6 / 20000
+    assert per_call_us < 5.0, f"update() cost {per_call_us:.2f} us on the frame path"
+
+    # Cadence compensation: a backend that takes ~half the period to submit
+    # must not stretch the beep rhythm by that amount. PortAudio really does
+    # cost 20-40 ms per play(), which would otherwise blur the severity cue.
+    class SlowBackend(NullAudioBackend):
+        name = "slow"
+
+        def play(self, buf: bytes) -> None:
+            time.sleep(0.09)
+            super().play(buf)
+
+    slow = SlowBackend()
+    spa5 = AudioSpatializer(enabled=True, backend=slow).start()
+    spa5.update((0, 0, 3))          # NEAR: 120 ms beep + 80 ms gap = 200 ms
+    time.sleep(0.85)
+    spa5.stop()
+    assert spa5.last_submit_ms >= 80.0, "submission cost not measured"
+    # Uncompensated this would be ~290 ms/beep -> <=3 plays in 850 ms.
+    assert slow.play_count >= 4, \
+        f"cadence not compensated: only {slow.play_count} beeps in 850 ms"
+
 
 def _t22_throttle_protocol() -> None:
     pkt = encode_throttle_packet(1.42, -23.4, 7)
@@ -3523,6 +3679,27 @@ def _t24_bearing_and_world_coords() -> None:
         "defaults must be safe for code that never sets Phase 4 fields"
 
 
+def _t25_camera_enumeration() -> None:
+    # Live enumeration must never raise, and its shape is (index, name).
+    cams = enumerate_cameras()
+    assert isinstance(cams, list)
+    for entry in cams:
+        idx, name = entry
+        assert isinstance(idx, int) and isinstance(name, str) and name
+
+    # Resolution logic against a controlled device list.
+    fake = [(0, "HD Pro Webcam C920"), (2, "Capture Card")]
+    assert resolve_camera_source("0", fake) == ("0", "camera 0: HD Pro Webcam C920")
+    assert resolve_camera_source("2", fake)[0] == "2"
+    spec, note = resolve_camera_source("7", fake)
+    assert spec == "0" and "does not exist" in note, \
+        "an out-of-range index must redirect to a real device"
+    # Non-numeric specs and enumeration-less platforms pass through untouched.
+    assert resolve_camera_source("synthetic", fake) == ("synthetic", "")
+    assert resolve_camera_source("clip.mp4", fake) == ("clip.mp4", "")
+    assert resolve_camera_source("5", []) == ("5", "")
+
+
 SELF_TESTS = (
     ("zone geometry & spans", _t01_zone_geometry),
     ("high-DPI canvas & hotspot hit-testing", _t02_canvas_and_hotspots),
@@ -3548,6 +3725,7 @@ SELF_TESTS = (
     ("DC-motor throttle protocol & PWM curve", _t22_throttle_protocol),
     ("UI v2 dispatch & hotspot hit-testing", _t23_ui_v2_dispatch_and_hittest),
     ("bearing & world-coordinate geometry", _t24_bearing_and_world_coords),
+    ("camera enumeration & index guard", _t25_camera_enumeration),
 )
 
 
@@ -3600,6 +3778,9 @@ def build_parser() -> argparse.ArgumentParser:
     src = p.add_argument_group("source")
     src.add_argument("--source", default="0",
                      help="camera index, video path, or 'synthetic'")
+    src.add_argument("--list-cameras", action="store_true",
+                     help="enumerate capture devices (DirectShow names on "
+                          "Windows) and exit")
     src.add_argument("--width", type=int, default=1280, help="capture width")
     src.add_argument("--height", type=int, default=720, help="capture height")
     src.add_argument("--no-thread", action="store_true",
@@ -3720,6 +3901,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.self_test:
         return run_self_test()
+    if args.list_cameras:
+        cams = enumerate_cameras()
+        if not cams:
+            print("No capture devices enumerated (non-Windows platform, "
+                  "no camera, or DirectShow unavailable).")
+            return 1
+        print("Capture devices (DirectShow):")
+        for i, name in cams:
+            print(f"  {i}: {name}")
+        return 0
     if args.export:
         ew, eh = inference_dims(args.width, args.height,
                                 args.infer_size or 320)
@@ -3732,6 +3923,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     zone_map = ZoneMap(args.zone_edges[0], args.zone_edges[1])
     near, mid = SENSITIVITY_PRESETS[args.sensitivity]
+
+    # Pre-flight the camera index against the real DirectShow device list
+    # (pygrabber): a non-existent index is redirected to the first real
+    # device *before* OpenCV can hang or freeze on a dead graph, and the
+    # device is named in the log for provenance.
+    if args.source.isdigit():
+        cams = enumerate_cameras()
+        if cams:
+            print("Capture devices: " +
+                  "; ".join(f"{i}: {n}" for i, n in cams))
+        resolved, cam_note = resolve_camera_source(args.source, cams)
+        if resolved != args.source:
+            print(f"warning: {cam_note}", file=sys.stderr)
+            args.source = resolved
+        elif cam_note:
+            print(cam_note)
 
     # Zero-crash hardware fallback: a missing or seized camera degrades to the
     # synthetic source with a visible warning instead of a traceback. A bad
@@ -4065,9 +4272,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          closest.distance_m if closest else None)
             if (changed and closest is not None
                     and closest.severity == SEVERITY_NEAR):
+                # urgent: jumps the queue AND takes the low-latency local
+                # voice — neural synthesis costs ~700 ms of network round
+                # trip, about a metre of walking, before a NEAR warning
+                # would even begin to play.
                 voice.say(hazard_warning(closest.label, closest.distance_m,
                                          closest.bearing_deg),
-                          key=f"warn_{closest.label}", cooldown=4.0)
+                          key=f"warn_{closest.label}", cooldown=4.0,
+                          urgent=True)
             if mapper is not None:
                 mapper.observe(detections)
             if trainer is not None:

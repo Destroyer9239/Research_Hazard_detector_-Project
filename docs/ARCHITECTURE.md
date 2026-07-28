@@ -236,10 +236,19 @@ better than absolute pitch:
 | FAR | 300 Hz | 400 ms / 500 ms |
 
 Beeps are synthesized as in-memory stereo PCM WAV buffers (22.05 kHz, 16-bit,
-5 ms cosine ramps against clicks), cached per (freq, cadence, pan), and played
-via `winsound SND_MEMORY|SND_ASYNC` on a worker thread — the vision loop only
-performs a tuple assignment, so audio can add no frame latency by
-construction. No audio device (or non-Windows platform) degrades to a silent
+5 ms cosine ramps against clicks), cached per (wave, freq, cadence, pan), and
+played on a worker thread through `sounddevice`/PortAudio (numpy array
+straight to the device; `winsound SND_MEMORY|SND_ASYNC` and a silent sink
+remain as fallbacks). The vision loop only performs attribute assignments, so
+audio can add no frame latency by construction — **measured at 0.11 µs per
+`update()` call**, asserted below 5 µs by the self-test.
+
+**Cadence compensation.** PortAudio's `play()` costs 20–44 ms to submit.
+Naively sleeping the full beep+gap on top of that stretched a 200 ms NEAR
+period by ~20 %, blurring the very rhythm that distinguishes severity bands
+(§3.3b). The worker therefore charges submission time against the gap, with
+a 20 ms floor so a pathologically slow backend degrades to a faster rhythm
+rather than a busy loop. No audio device (or non-Windows platform) degrades to a silent
 buffer sink rather than an exception. Toggle: `A` key or the settings menu.
 Audio auto-mutes under `--headless` so overnight benchmarks do not beep.
 
@@ -370,6 +379,17 @@ encoding is a ~12 s one-off at startup, not a per-frame cost.
 
 ## 3A. Capture architecture and latency accounting
 
+### 3A.0 Capture-device enumeration (Windows)
+
+OpenCV's camera indices are opaque integers: opening a non-existent
+DirectShow index can hang for seconds or deliver an eternal black frame
+rather than failing. `enumerate_cameras()` (pygrabber) reads the real
+DirectShow device list first, so startup can name the device in the log and
+`resolve_camera_source()` can redirect an out-of-range index to a real
+device **before** a dead graph is ever constructed. `--list-cameras` prints
+the table. Non-Windows platforms return an empty list and every downstream
+behaviour is unchanged.
+
 ### 3A.1 Threaded capture
 
 A background thread grabs frames continuously; the main loop reads whichever
@@ -489,17 +509,37 @@ weights (the engine prints the conformance note when this happens).
 
 ### 3D.2 TTS voice guidance (`src/voice_navigator.py`)
 
-pyttsx3 (SAPI5) on a dedicated worker thread; the vision loop only enqueues
-strings. Queue policy is bounded latest-wins — for a navigation aid, reading
-out a backlog of warnings about obstacles the wearer already passed is worse
-than silence — with per-key dedupe (default 4 s cooldown) because detections
-persist across frames. `urgent=True` clears the backlog for collision
-warnings. Volume follows the master audio fader; cue volume trims beeps
-independently so speech and beeps stay separately balanced. No speech driver
-→ silent recorder backend, never an exception. Wording lives in testable
+Speech runs on a dedicated worker thread; the vision loop only enqueues
+strings (measured: `say()` returns in 0.007 ms). Queue policy is bounded
+latest-wins — for a navigation aid, reading out a backlog of warnings about
+obstacles the wearer already passed is worse than silence — with per-key
+dedupe (default 4 s cooldown) because detections persist across frames.
+Volume follows the master audio fader; cue volume trims beeps independently
+so speech and beeps stay separately balanced. Wording lives in testable
 helpers (`hazard_warning`, `training_prompt`), e.g. *"Warning: wall 0.8
 meters ahead."*, *"Uncertain object at 30 degrees left. Please look left 30
 degrees."*
+
+**Two voices, selected by urgency.** The primary backend is **edge-tts**
+(Microsoft neural voices, `en-US-AriaNeural`), played through winmm MCI so
+no ffmpeg/pydub dependency is needed. But neural synthesis is a network
+round trip: **measured 613–814 ms before the first sample plays**, versus a
+near-instant start for local SAPI5. At a 1.4 m/s walking pace that is about
+a metre of travel — unacceptable ahead of a collision warning, irrelevant
+ahead of "Hold position, scanning target".
+
+So `urgent=True` does two things: it clears the pending backlog *and*
+routes the utterance to the low-latency local engine. NEAR hazard warnings
+in the main loop set it; training and status guidance do not. The fast
+engine is constructed lazily **on the worker thread**, because SAPI5 COM
+objects are apartment-threaded and must be used from their creating thread.
+
+Failure chain: edge-tts → pyttsx3 → silent recorder. A backend that throws
+mid-utterance costs **one demotion plus one retry**, not an immediate drop
+to silence; a machine with no speech driver at all ends at the silent sink
+rather than an exception. A 1.5 s TCP reachability probe (cached 60 s)
+makes the offline case fail fast instead of stalling every utterance to the
+synthesis timeout.
 
 ### 3D.3 3D room mapping and primitive compression (`src/room_mapper.py`)
 
@@ -515,9 +555,26 @@ Two representations with different jobs:
    would only let noise tilt the box), bounded **wall/floor planes** for
    wall-like classes, and **bounding cylinders** for pole-like classes.
 
+Oriented boxes take the tighter of two yaw candidates — trimesh's
+rotating-caliper **minimum-area rectangle** and the original PCA
+eigenvector — so a trimesh regression can never yield a worse box than the
+dependency-free fallback. Over 200 randomized clouds the min-area candidate
+won 190, tied 10, lost 0, with a **median 5.9 % tighter footprint**.
+Extents are min→max spans with a matching centre offset, not deviations
+from the centroid: an asymmetric cluster's centroid does not sit at its
+bounding rectangle's centre, and the old centroid-symmetric measurement
+inflated every such box. The invariant that outranks tightness is asserted
+directly — **a fitted box must contain every point it was fitted to.**
+
 The collision engine queries these primitives with closed-form distance
 tests — measured **< 5 µs per full-map query** in the self-test — so
 proximity checks stay flat no matter how many hours of raw points exist.
+Above 48 primitives a `scipy.spatial.cKDTree` over primitive centres prunes
+the sweep: the k nearest centres seed a best distance, then a ball query of
+`best + max bound_radius` provably contains the true nearest shape (any
+primitive closer than `best` has a centre within that radius). The self-test
+asserts **exact equivalence with brute force** across randomized queries —
+an optimisation that changes answers is a bug, not a speedup.
 
 **Honesty section, quoted for external review:** points are monocular
 estimates (bearing from pixel position, range from class-height priors) and

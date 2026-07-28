@@ -66,8 +66,9 @@ data/                  gitignored: captures, room_maps, active_learning,
 ## Common commands
 
 ```bash
-python src/edge_detector.py --self-test              # 24-module QA suite
+python src/edge_detector.py --self-test              # 25-module QA suite
 python src/serial_bridge.py --self-test              # 17 checks, no hardware
+python src/edge_detector.py --list-cameras           # DirectShow device names
 python src/edge_detector.py                          # webcam, auto-profiled
                                                      # HUD, 3D audio, TTS,
                                                      # serial auto-probe
@@ -112,3 +113,8 @@ not the model — mean staleness is about half a capture period.
 Phase 4 re-measure (2026-07-27, same method): total 18.53 ms with the new
 subsystems idle, 18.49 ms with room mapping + active training ON — the
 worker-thread architecture keeps Phase 4 off the frame path (see LOG v5).
+
+**Benchmark noise floor:** repeat runs of an unchanged code path on this
+machine span ~4 ms of total frame time (17.79–22.13 ms measured across four
+v6 runs). Do not report a single-run delta below that as a regression or an
+improvement — re-run at least three times first (see LOG v6).

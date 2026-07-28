@@ -39,6 +39,7 @@ hazard_detector/
 Thumbs.db
 .vscode/
 .idea/
+.VSCodeCounter/
 
 # Note: benchmarks/*.csv and *.json ARE tracked on purpose — they are the
 # experimental record. docs/.sync_state.json is also tracked so the Google Doc

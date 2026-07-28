@@ -30,6 +30,11 @@
       "heading": "[2026-07-27] v5 (Phase 4): Hardware Auto-Tuning, TTS Voice Guidance, 3D Room Mapping, Active Learning, Audio/UI v2, DC-Motor Throttle",
       "content_hash": "99a93b81ec5b7ee4",
       "synced_at": "2026-07-27T17:47:31"
+    },
+    "d3dd79e0ec3b0d78": {
+      "heading": "[2026-07-27] v6: High-Performance Library Stack \u2014 Neural TTS, PortAudio, DirectShow Camera Probe, Min-Area OBB Fitting",
+      "content_hash": "d1e2efff07fdbccd",
+      "synced_at": "2026-07-27T18:29:59"
     }
   }
 }
