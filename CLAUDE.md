@@ -42,6 +42,7 @@ src/system_profiler.py Phase 4 — hardware probe, bench, profile allocator
 src/voice_navigator.py Phase 4 — non-blocking TTS guidance queue
 src/room_mapper.py     Phase 4 — 3D mapping, primitives, collision engine
 src/active_learning.py Phase 4 — gap detection, orbit ring, VLM labeler
+src/distance_eval.py   distance error vs tape-measured photos
 src/sync_docs.py       appends new LOG.md entries to the research Google Doc
 arduino/haptic_feedback/  Phase 2/4 — Arduino sketch (3 LRA + 1 DC motor)
 benchmarks/            generated CSV/JSON results (tracked in git)
@@ -68,6 +69,7 @@ data/                  gitignored: captures, room_maps, active_learning,
 ```bash
 python src/edge_detector.py --self-test              # 25-module QA suite
 python src/serial_bridge.py --self-test              # 17 checks, no hardware
+python src/distance_eval.py --self-test              # accuracy tool, no camera
 python src/edge_detector.py --list-cameras           # DirectShow device names
 python src/edge_detector.py                          # webcam, auto-profiled
                                                      # HUD, 3D audio, TTS,
