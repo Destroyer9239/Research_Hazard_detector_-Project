@@ -26,6 +26,10 @@ runs/
 # --- Dataset snapshots (R key): PNGs are multi-MB; curate before committing
 data/captures/
 
+# --- Distance experiment photos: may show people -----------------------------
+data/distance/*
+!data/distance/*.csv
+
 # --- Phase 4 generated data: raw point-cloud sessions can reach 100 GB+ ---
 data/room_maps/
 data/active_learning/

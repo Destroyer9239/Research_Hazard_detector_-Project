@@ -4,6 +4,29 @@ Chronological record of implementation, benchmarking, and design decisions.
 **Newest entries first.** Each `## ` heading is one entry and is the sync key
 used by `src/sync_docs.py`; entries are treated as immutable once synced.
 
+## [2026-12-27] Distance Accuracy Evaluation Tool and Protocol
+
+**Files modified**
+- `src/distance_eval.py` (new) — runs the detector on photos taken at
+  tape-measured distances and reports error, misses and band accuracy
+- `docs/DISTANCE_PROTOCOL.md` (new) — how to collect about 60 photos
+- `README.md` — states that accuracy is unmeasured; self-test count 24 → 25
+- `CLAUDE.md` — lists the new tool
+- `.gitignore` — keeps experiment photos out of git
+
+**Method.** Missed objects are counted, not dropped. Intervals resample whole
+objects, because repeat photos of one chair are not independent. Results are
+compared with always guessing the median distance, and the rate of obstacles
+placed in a band that is *too far away* is reported separately. The tracker is
+reset for every photo so its smoothing cannot mix unrelated images.
+
+**Verified (Linux):** 25/25 detector modules, 17/17 serial checks, the new
+self-test, and one end-to-end run on a sample image with YOLOv8n.
+
+**Not validated** — no ground-truth photos exist yet, so there is still **no
+accuracy result**. Not run on Windows or with a webcam. Benchmark impact: none
+measured; no detector code changed.
+
 ## [2026-07-27] v6: High-Performance Library Stack — Neural TTS, PortAudio, DirectShow Camera Probe, Min-Area OBB Fitting
 
 **Files modified**

@@ -49,9 +49,14 @@ and a serial haptic bridge for a wearable vibration interface.
 | 3 | INT8 quantization, TensorRT, Raspberry Pi / Jetson deployment | 🔜 future |
 | 4 | Hardware auto-tuning, TTS guidance, 3D room mapping, active learning, single-DC-motor throttle | ✅ software complete — **hardware unverified** |
 
-Verification state: **24/24** vision-engine self-test modules and **17/17**
+Verification state: **25/25** vision-engine self-test modules and **17/17**
 serial-bridge checks pass; firmware compiles for `arduino:avr:uno`
 (9,878 B flash / 30 %).
+
+**What is not known yet:** every benchmark below measures *speed*. Detection
+accuracy and distance accuracy have not been measured against ground truth. The
+tool and plan for the distance experiment are ready in
+[`docs/DISTANCE_PROTOCOL.md`](docs/DISTANCE_PROTOCOL.md).
 
 ---
 
@@ -260,6 +265,7 @@ python src/edge_detector.py --model yolov8s-worldv2.pt --devtools
 # Full QA suites — no hardware, no network required
 python src/edge_detector.py --self-test        # 25 modules
 python src/serial_bridge.py --self-test        # 17 checks
+python src/distance_eval.py --self-test
 
 # List real capture devices (DirectShow names) before picking --source
 python src/edge_detector.py --list-cameras
