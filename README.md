@@ -1,5 +1,7 @@
 # Edge AI Spatial Hazard Detector
 
+[![Tests](https://github.com/Destroyer9239/Research_Hazard_detector_-Project/actions/workflows/test.yml/badge.svg)](https://github.com/Destroyer9239/Research_Hazard_detector_-Project/actions/workflows/test.yml)
+
 **Real-time spatial hazard detection with haptic and voice navigation feedback
 for the visually impaired — running entirely on commodity edge hardware.**
 
@@ -46,16 +48,21 @@ and a serial haptic bridge for a wearable vibration interface.
 |---|---|---|
 | 1 | Vision pipeline, spatial mapping, HUD, benchmarking harness | ✅ complete |
 | 2 | PySerial haptic bridge + Arduino firmware (3 vibration channels) | ✅ software complete — **hardware unverified** |
-| 3 | INT8 quantization, TensorRT, Raspberry Pi / Jetson deployment | 🔜 future |
+| 3 | INT8 quantization, TensorRT, Raspberry Pi / Jetson deployment | 🟡 INT8 measured on a cloud CPU ([results](docs/QUANTIZATION.md)); edge devices still to do |
 | 4 | Hardware auto-tuning, TTS guidance, 3D room mapping, active learning, single-DC-motor throttle | ✅ software complete — **hardware unverified** |
 
 Verification state: **25/25** vision-engine self-test modules and **17/17**
 serial-bridge checks pass; firmware compiles for `arduino:avr:uno`
 (9,878 B flash / 30 %).
 
-**What is not known yet:** every benchmark below measures *speed*. Detection
-accuracy and distance accuracy have not been measured against ground truth. The
-tool and plan for the distance experiment are ready in
+**INT8 result:** quantizing all of YOLOv8n drops its COCO mAP50 from 0.411 to
+0.084. Keeping only the final decoding step in FP32 brings it back to 0.403 while
+running about 1.75x faster on a cloud CPU. See
+[`docs/QUANTIZATION.md`](docs/QUANTIZATION.md).
+
+**What is not known yet:** distance accuracy, and detection accuracy on real
+walking footage or for stairs, doors and walls. The latency table below measures
+*speed* only. The tool and plan for the distance experiment are ready in
 [`docs/DISTANCE_PROTOCOL.md`](docs/DISTANCE_PROTOCOL.md).
 
 ---

@@ -1,0 +1,22 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  self-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # No ultralytics: the one test that needs model weights skips itself.
+      - run: pip install numpy opencv-python-headless pyserial psutil scipy trimesh Pillow
+      - run: python -m compileall -q src
+      - run: python src/edge_detector.py --self-test
+      - run: python src/serial_bridge.py --self-test
+      - run: python src/distance_eval.py --self-test

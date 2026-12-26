@@ -23,8 +23,9 @@ Use the same camera, orientation, zoom and resolution for every photo.
 
 ## 3. Take the photos
 
-- At least 10 objects, for example 4 chairs, 3 backpacks and 3 potted plants
-  (bottles are not in the hazard list, so the detector would always miss them). Use
+- At least 10 objects, for example 4 chairs, 3 TVs or monitors (label
+  `tv`) and 3 potted plants. Bottles are not in the hazard list, and the model
+  rarely finds backpacks (see `QUANTIZATION.md`), so avoid those. Use
   different real objects; more photos of one chair is not more evidence.
 - 6 distances each: 0.8, 1.2, 1.8, 2.5, 3.5 and 5.0 m, measured with a tape
   from the lens to the object. That is 60 photos.
