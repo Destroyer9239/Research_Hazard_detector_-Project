@@ -4,6 +4,29 @@ Chronological record of implementation, benchmarking, and design decisions.
 **Newest entries first.** Each `## ` heading is one entry and is the sync key
 used by `src/sync_docs.py`; entries are treated as immutable once synced.
 
+## [2026-12-27] INT8 Quantization: Accuracy and Latency on COCO val2017
+
+**Files modified**
+- `src/quant_eval.py` (new) — builds FP32 and INT8 models, scores and times them
+- `docs/QUANTIZATION.md` (new) — method, results and limits
+- `benchmarks/quant_*.json` (new) — raw numbers
+- `.github/workflows/test.yml` (new) — runs the self-tests on GitHub
+- `docs/DISTANCE_PROTOCOL.md` — swaps backpacks for TVs: AP50 is only 0.11
+- `README.md`, `CLAUDE.md` — result and status
+
+**Result (YOLOv8n, 320 px, 5,000 images).** FP32 mAP50 is 0.411. Quantizing the
+whole graph gives 0.084. Keeping only box/score decoding in FP32 gives 0.403.
+
+**Benchmark impact (inference only, n = 400 per model, warmup discarded).** FP32
+mean 18.6 / p95 19.7 / p99 22.2 ms; INT8 with FP32 decoding 10.6 / 11.3 / 11.7
+ms. Speed-up 1.74–1.76x across three runs. Intel Xeon cloud CPU, 2 cores.
+
+**Verified:** both models load and run in `HazardEngine` and the headless
+benchmark. The default model and detector code are unchanged.
+
+**Not validated** — not timed on the project laptop, a Pi or a Jetson. COCO is not
+walking footage, and stairs, doors and walls are not COCO classes.
+
 ## [2026-12-27] Distance Accuracy Evaluation Tool and Protocol
 
 **Files modified**

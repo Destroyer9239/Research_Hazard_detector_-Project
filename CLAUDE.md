@@ -21,8 +21,9 @@ university computer vision and assistive technology labs.
   and `arduino/haptic_feedback/` are written and tested against a simulated
   firmware link; the sketch compiles for `arduino:avr:uno`. **Never run on a
   real board.** See `docs/ARCHITECTURE.md` §3.
-- **Phase 3 — future.** ONNX/TensorRT export with INT8 quantization; deploy to
-  Raspberry Pi / Jetson.
+- **Phase 3 — started.** INT8 accuracy and speed measured on a cloud CPU
+  (`docs/QUANTIZATION.md`). Never quantize the whole graph: the decoding step
+  must stay FP32. Future: TensorRT, Raspberry Pi / Jetson.
 - **Phase 4 — software complete, hardware unverified.** Hardware auto-tuning
   (`--profile`), TTS voice guidance, 3D room mapping with primitive
   compression (`--room-map`), voice-guided active learning (`--train`),
@@ -43,6 +44,7 @@ src/voice_navigator.py Phase 4 — non-blocking TTS guidance queue
 src/room_mapper.py     Phase 4 — 3D mapping, primitives, collision engine
 src/active_learning.py Phase 4 — gap detection, orbit ring, VLM labeler
 src/distance_eval.py   distance error vs tape-measured photos
+src/quant_eval.py      FP32 vs INT8 accuracy and latency
 src/sync_docs.py       appends new LOG.md entries to the research Google Doc
 arduino/haptic_feedback/  Phase 2/4 — Arduino sketch (3 LRA + 1 DC motor)
 benchmarks/            generated CSV/JSON results (tracked in git)
